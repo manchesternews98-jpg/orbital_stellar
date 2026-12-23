@@ -46,7 +46,6 @@ interface GetEventsResult {
   events?: Array<Record<string, unknown>>;
   cursor?: string;
   latestLedger?: number;
-  oldestLedger?: number;
 }
 
 async function rpcCall<T>(
@@ -123,12 +122,19 @@ export async function captureMainnetEvents(
     throw new Error(`At most ${MAX_SYMBOLS_PER_REQUEST} --symbol filters are allowed per request`);
   }
 
-  const latestResp = await rpcCall<{ sequence: number }>(fetchImpl, rpcUrl, "getLatestLedger", {});
-  let latestLedger = latestResp.sequence;
-  let startLedger =
-    options.startLedger !== undefined
-      ? options.startLedger
-      : Math.max(1, latestLedger - DEFAULT_LOOKBACK_LEDGERS);
+  // getHealth gives both ends of the retention window: a startLedger older than
+  // oldestLedger is rejected by getEvents, so clamp before the first request.
+  const health = await rpcCall<{ latestLedger: number; oldestLedger: number }>(
+    fetchImpl,
+    rpcUrl,
+    "getHealth",
+    {},
+  );
+  let latestLedger = health.latestLedger;
+  const startLedger = Math.max(
+    health.oldestLedger,
+    options.startLedger ?? latestLedger - DEFAULT_LOOKBACK_LEDGERS,
+  );
 
   const filter: Record<string, unknown> = {
     type: "contract",
@@ -153,20 +159,10 @@ export async function captureMainnetEvents(
       params.startLedger = startLedger;
     }
 
-    let page: GetEventsResult;
-    try {
-      page = await rpcCall<GetEventsResult>(fetchImpl, rpcUrl, "getEvents", params);
-    } catch (err) {
-      // If startLedger is older than RPC retention, clamp once if the error doesn't
-      // give us oldestLedger; otherwise surface the RPC error directly.
-      throw err;
-    }
+    const page = await rpcCall<GetEventsResult>(fetchImpl, rpcUrl, "getEvents", params);
 
     if (typeof page.latestLedger === "number") {
       latestLedger = page.latestLedger;
-    }
-    if (!cursor && typeof page.oldestLedger === "number" && startLedger < page.oldestLedger) {
-      startLedger = page.oldestLedger;
     }
 
     for (const raw of page.events ?? []) {

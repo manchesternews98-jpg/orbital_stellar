@@ -30,7 +30,13 @@ describe("captureMainnetEvents (#1510)", () => {
   it("pages past an empty first page that has a cursor until tip is reached", async () => {
     const mockFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(rpcJson({ jsonrpc: "2.0", id: 1, result: { sequence: 66_000_000 } }))
+      .mockResolvedValueOnce(
+        rpcJson({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { latestLedger: 66_000_000, oldestLedger: 65_880_000 },
+        }),
+      )
       .mockResolvedValueOnce(
         rpcJson({
           jsonrpc: "2.0",
@@ -75,7 +81,13 @@ describe("captureMainnetEvents (#1510)", () => {
   it("stops immediately once --limit events are collected", async () => {
     const mockFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(rpcJson({ jsonrpc: "2.0", id: 1, result: { sequence: 66_000_000 } }))
+      .mockResolvedValueOnce(
+        rpcJson({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { latestLedger: 66_000_000, oldestLedger: 65_880_000 },
+        }),
+      )
       .mockResolvedValueOnce(
         rpcJson({
           jsonrpc: "2.0",
@@ -98,10 +110,36 @@ describe("captureMainnetEvents (#1510)", () => {
     expect(out.events.map((e) => e.id)).toEqual(["ev-1", "ev-2"]);
   });
 
+  it("clamps the start ledger to the RPC's oldest retained ledger", async () => {
+    const mockFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        rpcJson({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { latestLedger: 66_000_000, oldestLedger: 65_950_000 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        rpcJson({ jsonrpc: "2.0", id: 1, result: { events: [], latestLedger: 66_000_000 } }),
+      );
+
+    await captureMainnetEvents({ contractId: VALID_CONTRACT, fetchImpl: mockFetch });
+
+    const body = JSON.parse(String(mockFetch.mock.calls[1]?.[1]?.body));
+    expect(body.params.startLedger).toBe(65_950_000);
+  });
+
   it("surfaces RPC errors with their message", async () => {
     const mockFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(rpcJson({ jsonrpc: "2.0", id: 1, result: { sequence: 66_000_000 } }))
+      .mockResolvedValueOnce(
+        rpcJson({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { latestLedger: 66_000_000, oldestLedger: 65_880_000 },
+        }),
+      )
       .mockResolvedValueOnce(
         rpcJson({
           jsonrpc: "2.0",
